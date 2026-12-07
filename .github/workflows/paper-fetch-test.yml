@@ -1,0 +1,64 @@
+name: 论文检索测试
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  crossref-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 检索 Crossref 近期论文（不发送邮件）
+        run: |
+          python3 - <<'PY'
+          import datetime, json, time, urllib.parse, urllib.request, urllib.error
+
+          journals = {
+              'Remote Sensing of Environment': '0034-4257',
+              'ISPRS Journal of Photogrammetry and Remote Sensing': '0924-2716',
+              'Remote Sensing': '2072-4292',
+          }
+          queries = ['hyperspectral', 'change detection', 'representation learning', 'crop classification', 'machine learning']
+          today = datetime.date.today()
+          start = today - datetime.timedelta(days=180)
+          print('测试范围：近 180 天；3 本期刊；5 组关键词；每组最多 10 条候选。', flush=True)
+          print('注意：这是检索测试，不代表完整覆盖；会议与 AI 解析尚未接入。', flush=True)
+          failures = []
+          seen = set()
+          total = 0
+          for journal, issn in journals.items():
+              print('\n=== ' + journal + ' ===', flush=True)
+              for query in queries:
+                  params = urllib.parse.urlencode({'query.bibliographic': query, 'filter': 'from-pub-date:' + start.isoformat() + ',until-pub-date:' + today.isoformat() + ',type:journal-article', 'rows': 10})
+                  url = 'https://api.crossref.org/journals/' + issn + '/works?' + params
+                  request = urllib.request.Request(url, headers={'User-Agent': 'SpectralRadarTest/1.0 (GitHub Actions)'})
+                  try:
+                      with urllib.request.urlopen(request, timeout=30) as response:
+                          items = json.load(response)['message']['items']
+                  except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as exc:
+                      failures.append(journal + ' / ' + query)
+                      print('查询失败：' + query + ' (' + type(exc).__name__ + ')', flush=True)
+                      continue
+                  print('\n关键词：' + query + ' | 返回 ' + str(len(items)) + ' 条候选', flush=True)
+                  for item in items:
+                      doi = item.get('DOI', '')
+                      if not doi or doi.lower() in seen:
+                          continue
+                      seen.add(doi.lower())
+                      date = item.get('published', {}).get('date-parts', [[]])[0]
+                      date_text = '-'.join(str(x).zfill(2) for x in date) if date else '日期未提供'
+                      title = item.get('title', ['标题未提供'])[0]
+                      print('  • ' + title + '\n    日期：' + date_text + ' | DOI：https://doi.org/' + doi, flush=True)
+                      total += 1
+                  time.sleep(0.2)
+          print('\n去重后候选数：' + str(total), flush=True)
+          print('提示：Crossref 关键词检索是相关性搜索，结果需人工检查，不代表每篇都符合研究方向。', flush=True)
+          if failures:
+              print('部分查询失败：' + ', '.join(failures), flush=True)
+              raise SystemExit('测试未完全成功，请查看上方失败信息。')
+          if total == 0:
+              print('没有返回候选论文，请检查检索时间范围或数据源。', flush=True)
+          PY
