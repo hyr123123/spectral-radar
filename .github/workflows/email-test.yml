@@ -1,0 +1,46 @@
+name: QQ 邮箱连接测试
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-email:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 向启用的收件人发送测试邮件
+        env:
+          QQ_EMAIL: ${{ secrets.QQ_EMAIL }}
+          QQ_SMTP_AUTH_CODE: ${{ secrets.QQ_SMTP_AUTH_CODE }}
+          RECIPIENTS_JSON: ${{ secrets.RECIPIENTS_JSON }}
+        run: |
+          python3 - <<'PY'
+          import json, os, smtplib, ssl
+          from email.message import EmailMessage
+
+          sender = os.environ.get('QQ_EMAIL', '').strip()
+          password = os.environ.get('QQ_SMTP_AUTH_CODE', '').strip()
+          if not sender or not password:
+              raise SystemExit('缺少发件邮箱或 SMTP 授权码，请检查 GitHub Secrets。')
+          try:
+              recipients = json.loads(os.environ.get('RECIPIENTS_JSON', ''))
+              addresses = [x['email'].strip() for x in recipients if x.get('enabled') is True and x.get('email')]
+          except (ValueError, TypeError, KeyError, AttributeError):
+              raise SystemExit('收件人名单格式不正确，请检查 RECIPIENTS_JSON。')
+          if not addresses:
+              raise SystemExit('收件人名单中没有启用的邮箱。')
+          message = EmailMessage()
+          message['Subject'] = '有谱雷达｜邮箱连接测试'
+          message['From'] = sender
+          message['To'] = sender
+          message.set_content('你好！这是一封有谱雷达的邮箱连接测试邮件。收到此邮件表示 QQ 邮箱发信配置可用。每日论文推荐尚未开启。')
+          try:
+              with smtplib.SMTP_SSL('smtp.qq.com', 465, timeout=30, context=ssl.create_default_context()) as smtp:
+                  smtp.login(sender, password)
+                  smtp.send_message(message, from_addr=sender, to_addrs=addresses)
+          except (smtplib.SMTPException, OSError):
+              raise SystemExit('邮件发送失败。请检查 QQ 邮箱 SMTP 服务、授权码以及 GitHub Actions 网络连接。')
+          print('测试邮件已提交给 QQ 邮箱服务器，请检查收件箱和垃圾邮件。')
+          PY
