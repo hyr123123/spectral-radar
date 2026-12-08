@@ -56,7 +56,13 @@ jobs:
                       if re.search(r'\b(retraction|retracted|corrigendum|erratum|editorial)\b', title.lower()):
                           continue
                       crop = bool(re.search(r'\b(crop|crops|cropland|agricultur\w*|farmland|wheat|rice|maize|corn|soybean|paddy)\b', text))
-                      crop_title = bool(re.search(r'\b(crop|crops|cropland|farmland|wheat|rice|maize|corn|soybean|paddy)\b', title.lower()))
+                      title_lower = title.lower()
+                      crop_title = bool(re.search(r'\b(crop|crops|cropland|farmland|wheat|rice|maize|corn|soybean|paddy)\b', title_lower))
+                      image_crop = bool(re.search(r'\bcrop[- ]tool\b|\b(image|image patch|visual) crop(ping)?\b', title_lower))
+                      if image_crop:
+                          crop_title = False
+                      crop_type = bool(re.search(r'\bcrop[- ]type\b|\bcrop(s)? (classification|mapping|discrimination)\b|\b(classification|mapping) of crops\b', title_lower))
+                      cross_year = bool(re.search(r'\b(cross[- ]year|multi[- ]year|interannual|multi[- ]temporal|multiyear)\b', text))
                       cls = bool(re.search(r'\b(classif\w*|mapping|map|identif\w*|recognition|discrimination|segmentation)\b', text))
                       change = bool(re.search(r'\bchange\s+detection\b|\b(crop|cropland|land.cover)\s+change\b', text))
                       hyper = bool(re.search(r'\bhyperspectral\b|\bimaging spectroscopy\b', text))
@@ -67,7 +73,7 @@ jobs:
                           score = 30 + 3 * methods
                       elif crop and (cls or change):
                           group = 'A 农作物分类/变化检测优先' if crop_title else '待核实 农业词仅见于摘要'
-                          score = (100 if crop_title else 55) + 20 * hyper + 3 * methods
+                          score = (100 if crop_title else 55) + 20 * hyper + 3 * methods + 8 * crop_type + 8 * (cross_year and crop_title)
                       elif (hyper and cls) or change:
                           group = 'B 通用方法参考（未确认农作物场景）'
                           score = 40 + 10 * hyper + 3 * methods
@@ -76,7 +82,10 @@ jobs:
                       candidates.append((score, group, title, date_text, doi, journal, bool(abstract)))
                   time.sleep(0.2)
           print('\n=== 分级候选结果 ===', flush=True)
-          for score, group, title, date_text, doi, journal, has_abstract in sorted(candidates, key=lambda x: (-x[0], x[2]))[:30]:
+          candidates.sort(key=lambda x: x[2].lower())
+          candidates.sort(key=lambda x: x[3] if x[3] != '日期未提供' else '', reverse=True)
+          candidates.sort(key=lambda x: x[0], reverse=True)
+          for score, group, title, date_text, doi, journal, has_abstract in candidates[:30]:
               print(f'[{group}] 规则分 {score} | {journal}\n  {title}\n  日期：{date_text} | DOI：https://doi.org/{doi}\n  判断依据：标题' + (' + 摘要' if has_abstract else '（摘要缺失）'), flush=True)
           print('\n入选候选数：' + str(len(candidates)), flush=True)
           print('最多显示前 30 篇；规则分仅供排序，不能代表概率。作物词仅出现于摘要时需核实；关键词可能误判或漏检。', flush=True)
