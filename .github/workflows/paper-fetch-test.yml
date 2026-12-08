@@ -9,7 +9,7 @@ permissions:
 jobs:
   crossref-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - name: 检索 Crossref 近期论文（不发送邮件）
         run: |
@@ -20,11 +20,15 @@ jobs:
               'Remote Sensing of Environment': '0034-4257',
               'ISPRS Journal of Photogrammetry and Remote Sensing': '0924-2716',
               'Remote Sensing': '2072-4292',
+              'International Journal of Applied Earth Observation and Geoinformation (JAG)': '1569-8432',
+              'IEEE Journal of Selected Topics in Applied Earth Observations and Remote Sensing (J-STARS)': '2151-1535',
+              'IEEE Transactions on Geoscience and Remote Sensing (TGRS)': '0196-2892',
+              'Computers and Electronics in Agriculture (COMPAG)': '0168-1699',
           }
           queries = ['crop type classification', 'crop mapping satellite', 'cropland change detection', 'hyperspectral crop classification', 'agricultural change detection', 'hyperspectral image classification', 'remote sensing change detection', 'crop detection counting']
           today = datetime.date.today()
           start = today - datetime.timedelta(days=180)
-          print('测试范围：近 180 天；3 本期刊；场景和任务组合查询；每组最多 20 条。', flush=True)
+          print('测试范围：近 180 天；7 本期刊；场景和任务组合查询；每组最多 20 条。', flush=True)
           print('注意：这是检索测试，不代表完整覆盖；会议与 AI 解析尚未接入。', flush=True)
           failures = []
           seen = set()
