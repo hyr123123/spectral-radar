@@ -1,4 +1,4 @@
-name: 真实论文邮件测试
+name: 论文检索测试
 
 on:
   workflow_dispatch:
@@ -7,139 +7,95 @@ permissions:
   contents: read
 
 jobs:
-  test-recommendation:
+  crossref-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
-      - name: 检索并发送一篇测试论文
-        env:
-          QQ_EMAIL: ${{ secrets.QQ_EMAIL }}
-          QQ_SMTP_AUTH_CODE: ${{ secrets.QQ_SMTP_AUTH_CODE }}
-          RECIPIENTS_JSON: ${{ secrets.RECIPIENTS_JSON }}
+      - name: 检索 Crossref 近期论文（不发送邮件）
         run: |
           python3 - <<'PY'
-          import datetime, html, json, os, re, smtplib, ssl, time, urllib.error, urllib.parse, urllib.request
-          from email.message import EmailMessage
+          import datetime, json, time, re, html, urllib.parse, urllib.request, urllib.error
 
           journals = {
               'Remote Sensing of Environment': '0034-4257',
               'ISPRS Journal of Photogrammetry and Remote Sensing': '0924-2716',
               'Remote Sensing': '2072-4292',
-              'JAG': '1569-8432',
-              'Computers and Electronics in Agriculture': '0168-1699',
+              'International Journal of Applied Earth Observation and Geoinformation (JAG)': '1569-8432',
+              'IEEE Journal of Selected Topics in Applied Earth Observations and Remote Sensing (J-STARS)': '2151-1535',
+              'IEEE Transactions on Geoscience and Remote Sensing (TGRS)': '0196-2892',
+              'Computers and Electronics in Agriculture (COMPAG)': '0168-1699',
           }
-          queries = ['hyperspectral crop classification', 'crop type classification', 'cross year crop mapping', 'cropland change detection']
-          today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).date()
+          queries = ['crop type classification', 'crop mapping satellite', 'cropland change detection', 'hyperspectral crop classification', 'agricultural change detection', 'hyperspectral image classification', 'remote sensing change detection', 'crop detection counting']
+          today = datetime.date.today()
           start = today - datetime.timedelta(days=180)
-          candidates, failures, seen = [], [], set()
+          print('测试范围：近 180 天；7 本期刊；场景和任务组合查询；每组最多 20 条。', flush=True)
+          print('注意：这是检索测试，不代表完整覆盖；会议与 AI 解析尚未接入。', flush=True)
+          failures = []
+          seen = set()
+          candidates = []
           for journal, issn in journals.items():
+              print('\n=== ' + journal + ' ===', flush=True)
               for query in queries:
                   params = urllib.parse.urlencode({'query.bibliographic': query, 'filter': 'from-pub-date:' + start.isoformat() + ',until-pub-date:' + today.isoformat() + ',type:journal-article', 'rows': 20})
                   url = 'https://api.crossref.org/journals/' + issn + '/works?' + params
-                  request = urllib.request.Request(url, headers={'User-Agent': 'SpectralRadar/0.1 (https://github.com/hyr123123/spectral-radar)'})
-                  items = None
-                  for attempt in range(1, 4):
-                      try:
-                          with urllib.request.urlopen(request, timeout=30) as response:
-                              items = json.load(response)['message']['items']
-                          break
-                      except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError) as exc:
-                          print(f'查询未成功：{journal} / {query}，第 {attempt} 次，{type(exc).__name__}', flush=True)
-                          if attempt < 3:
-                              time.sleep(2 ** attempt)
-                  if items is None:
+                  request = urllib.request.Request(url, headers={'User-Agent': 'SpectralRadarTest/1.0 (GitHub Actions)'})
+                  try:
+                      with urllib.request.urlopen(request, timeout=30) as response:
+                          items = json.load(response)['message']['items']
+                  except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as exc:
                       failures.append(journal + ' / ' + query)
+                      print('查询失败：' + query + ' (' + type(exc).__name__ + ')', flush=True)
                       continue
-                  print(f'{journal} / {query}：返回 {len(items)} 条', flush=True)
+                  print('\n关键词：' + query + ' | 返回 ' + str(len(items)) + ' 条候选', flush=True)
                   for item in items:
-                      doi = item.get('DOI', '').strip()
-                      title = (item.get('title') or [''])[0]
-                      if not doi or not title or doi.lower() in seen:
+                      doi = item.get('DOI', '')
+                      if not doi or doi.lower() in seen:
                           continue
                       seen.add(doi.lower())
-                      lower = title.lower()
-                      if re.search(r'\b(retraction|retracted|corrigendum|erratum|editorial)\b|\bcrop[- ]tool\b', lower):
+                      date = item.get('published', {}).get('date-parts', [[]])[0]
+                      date_text = '-'.join(str(x).zfill(2) for x in date) if date else '日期未提供'
+                      title = item.get('title', ['标题未提供'])[0]
+                      abstract = html.unescape(re.sub(r'<[^>]+>', ' ', item.get('abstract', '')))
+                      text = (title + ' ' + abstract).lower()
+                      if re.search(r'\b(retraction|retracted|corrigendum|erratum|editorial)\b', title.lower()):
                           continue
-                      crop = bool(re.search(r'\b(crop|crops|cropland|farmland|wheat|rice|maize|corn|soybean|paddy)\b', lower))
-                      task = bool(re.search(r'\b(classif\w*|mapping|map|discrimination|segmentation|change detection)\b', lower))
-                      if not (crop and task):
-                          continue
-                      if re.search(r'\b(disease|drought|irrigation|counting|yield prediction)\b', lower):
-                          continue
-                      abstract = html.unescape(re.sub(r'<[^>]*>', ' ', item.get('abstract', '')))
-                      abstract = ' '.join(abstract.split())
-                      text = lower + ' ' + abstract.lower()
+                      crop = bool(re.search(r'\b(crop|crops|cropland|agricultur\w*|farmland|wheat|rice|maize|corn|soybean|paddy)\b', text))
+                      title_lower = title.lower()
+                      crop_title = bool(re.search(r'\b(crop|crops|cropland|farmland|wheat|rice|maize|corn|soybean|paddy)\b', title_lower))
+                      image_crop = bool(re.search(r'\bcrop[- ]tool\b|\b(image|image patch|visual) crop(ping)?\b', title_lower))
+                      if image_crop:
+                          crop_title = False
+                      crop_type = bool(re.search(r'\bcrop[- ]type\b|\bcrop(s)? (classification|mapping|discrimination)\b|\b(classification|mapping) of crops\b', title_lower))
+                      cross_year = bool(re.search(r'\b(cross[- ]year|multi[- ]year|interannual|multi[- ]temporal|multiyear)\b', text))
+                      cls = bool(re.search(r'\b(classif\w*|mapping|map|identif\w*|recognition|discrimination|segmentation)\b', text))
+                      change = bool(re.search(r'\bchange\s+detection\b|\b(crop|cropland|land.cover)\s+change\b', text))
                       hyper = bool(re.search(r'\bhyperspectral\b|\bimaging spectroscopy\b', text))
-                      crossyear = bool(re.search(r'\bcross[- ]year\b|\bmulti[- ]year\b|\binterannual\b', text))
-                      score = 100 + 20 * hyper + 10 * crossyear
-                      parts = item.get('published', {}).get('date-parts', [[]])[0]
-                      date = '-'.join(str(n).zfill(2) for n in parts) if parts else '未知'
-                      candidates.append({'title': title, 'doi': doi, 'journal': journal, 'date': date, 'abstract': abstract, 'score': score, 'hyper': hyper, 'crossyear': crossyear})
-                  time.sleep(0.5)
-          print(f'入选候选：{len(candidates)}；最终失败查询：{len(failures)}', flush=True)
+                      methods = bool(re.search(r'\b(machine learning|deep learning|representation learning|transformer|foundation model)\b', text))
+                      count = bool(re.search(r'\b(counting|count|object detection|crop detection)\b', text))
+                      if crop_title and count and not re.search(r'\b(crop.type|crop classification|crop mapping|crop.type classification)\b', title.lower()):
+                          group = 'C 作物检测与计数参考'
+                          score = 30 + 3 * methods
+                      elif crop and (cls or change):
+                          group = 'A 农作物分类/变化检测优先' if crop_title else '待核实 农业词仅见于摘要'
+                          score = (100 if crop_title else 55) + 20 * hyper + 3 * methods + 8 * crop_type + 8 * (cross_year and crop_title)
+                      elif (hyper and cls) or change:
+                          group = 'B 通用方法参考（未确认农作物场景）'
+                          score = 40 + 10 * hyper + 3 * methods
+                      else:
+                          continue
+                      candidates.append((score, group, title, date_text, doi, journal, bool(abstract)))
+                  time.sleep(0.2)
+          print('\n=== 分级候选结果 ===', flush=True)
+          candidates.sort(key=lambda x: x[2].lower())
+          candidates.sort(key=lambda x: x[3] if x[3] != '日期未提供' else '', reverse=True)
+          candidates.sort(key=lambda x: x[0], reverse=True)
+          for score, group, title, date_text, doi, journal, has_abstract in candidates[:30]:
+              print(f'[{group}] 规则分 {score} | {journal}\n  {title}\n  日期：{date_text} | DOI：https://doi.org/{doi}\n  判断依据：标题' + (' + 摘要' if has_abstract else '（摘要缺失）'), flush=True)
+          print('\n入选候选数：' + str(len(candidates)), flush=True)
+          print('最多显示前 30 篇；规则分仅供排序，不能代表概率。作物词仅出现于摘要时需核实；关键词可能误判或漏检。', flush=True)
           if failures:
-              print('覆盖不完整：' + '; '.join(failures), flush=True)
+              print('部分查询失败：' + ', '.join(failures), flush=True)
+              raise SystemExit('测试未完全成功，请查看上方失败信息。')
           if not candidates:
-              raise SystemExit('未找到符合规则的论文，本次不发送邮件。')
-          candidates.sort(key=lambda p: p['date'] if p['date'] != '未知' else '', reverse=True)
-          candidates.sort(key=lambda p: p['score'], reverse=True)
-          paper = candidates[0]
-          print('本次选中：' + paper['title'] + ' | https://doi.org/' + paper['doi'], flush=True)
-          abstract_source = 'Crossref' if paper['abstract'] else '暂无'
-          pdf_url = ''
-          try:
-              oa_url = 'https://api.openalex.org/works/https://doi.org/' + urllib.parse.quote(paper['doi'], safe='/')
-              req = urllib.request.Request(oa_url, headers={'User-Agent': 'SpectralRadar/0.2 (https://github.com/hyr123123/spectral-radar)'})
-              with urllib.request.urlopen(req, timeout=20) as response:
-                  work = json.load(response)
-              if str(work.get('doi', '')).lower().removeprefix('https://doi.org/') != paper['doi'].lower():
-                  raise ValueError('DOI 不匹配')
-              if not paper['abstract'] and work.get('abstract_inverted_index'):
-                  idx = work['abstract_inverted_index']
-                  words = sorted((position, word) for word, positions in idx.items() for position in positions)
-                  paper['abstract'] = ' '.join(word for _, word in words)
-                  abstract_source = 'OpenAlex'
-              locations = [work.get('best_oa_location') or {}] + (work.get('locations') or [])
-              for location in locations:
-                  candidate_url = location.get('pdf_url') or ''
-                  if location.get('is_oa') and candidate_url.startswith('https://'):
-                      pdf_url = candidate_url
-                      break
-              print('OpenAlex 补充：摘要来源 ' + abstract_source + ('，提供开放 PDF 链接' if pdf_url else '，无开放 PDF 链接'), flush=True)
-          except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError) as exc:
-              print('OpenAlex 补充未成功：' + type(exc).__name__ + '；保留 Crossref 结果。', flush=True)
-          sender = os.environ.get('QQ_EMAIL', '').strip()
-          password = os.environ.get('QQ_SMTP_AUTH_CODE', '').strip()
-          if not sender or not password:
-              raise SystemExit('缺少 QQ 邮箱或 SMTP 授权码。')
-          try:
-              recipients = json.loads(os.environ.get('RECIPIENTS_JSON', ''))
-              addresses = [r['email'].strip() for r in recipients if r.get('enabled') is True and r.get('email')]
-          except (ValueError, TypeError, KeyError, AttributeError):
-              raise SystemExit('RECIPIENTS_JSON 格式不正确。')
-          if not addresses:
-              raise SystemExit('没有启用的收件人，本次不发送邮件。')
-          reasons = ['标题包含作物场景和分类或制图等任务']
-          if paper['hyper']: reasons.append('标题或摘要提及高光谱')
-          if paper['crossyear']: reasons.append('标题或摘要提及跨年')
-          coverage = '部分查询失败，检索覆盖不完整：' + '; '.join(failures) if failures else '本次 5 本期刊的查询均有响应，但每组仅取前 20 条，不能保证完整覆盖。'
-          body = ('这是一封手动触发的真实论文测试邮件，不是每日定时推送。\n\n'
-                  + '标题：' + paper['title'] + '\n期刊：' + paper['journal'] + '\n发表日期：' + paper['date']
-                  + '\n原文：https://doi.org/' + paper['doi'] + '\n\n推荐依据（关键词规则，需人工核实）：' + '；'.join(reasons)
-                  + '\n\n开放 PDF（OpenAlex 提供，链接可用性和版本需核实）：' + (pdf_url or '未找到')
-                  + '\n\n原始摘要（来源：' + abstract_source + '）：' + (paper['abstract'][:4000] if paper['abstract'] else '暂无可用摘要。')
-                  + '\n\nAI 解析：尚未接入；不代表已阅读全文。\n期刊覆盖：TGRS 和 J-STARS 本次未纳入，原因待排查。\n' + coverage
-                  + '\n\n注意：此测试尚未保存推送历史，重复运行可能重复发送同一篇论文。')
-          msg = EmailMessage()
-          msg['Subject'] = '有谱雷达｜真实论文推荐测试'
-          msg['From'] = sender
-          msg['To'] = sender
-          msg.set_content(body)
-          try:
-              with smtplib.SMTP_SSL('smtp.qq.com', 465, timeout=30, context=ssl.create_default_context()) as smtp:
-                  smtp.login(sender, password)
-                  smtp.send_message(msg, from_addr=sender, to_addrs=addresses)
-          except (smtplib.SMTPException, OSError):
-              raise SystemExit('邮件发送失败，请检查 QQ SMTP 和网络。')
-          print('邮件已提交给 QQ 邮箱服务器，请检查收件箱。', flush=True)
+              print('没有返回候选论文，请检查检索时间范围或数据源。', flush=True)
           PY
