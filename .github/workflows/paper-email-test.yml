@@ -85,6 +85,29 @@ jobs:
           candidates.sort(key=lambda p: p['score'], reverse=True)
           paper = candidates[0]
           print('本次选中：' + paper['title'] + ' | https://doi.org/' + paper['doi'], flush=True)
+          abstract_source = 'Crossref' if paper['abstract'] else '暂无'
+          pdf_url = ''
+          try:
+              oa_url = 'https://api.openalex.org/works/https://doi.org/' + urllib.parse.quote(paper['doi'], safe='/')
+              req = urllib.request.Request(oa_url, headers={'User-Agent': 'SpectralRadar/0.2 (https://github.com/hyr123123/spectral-radar)'})
+              with urllib.request.urlopen(req, timeout=20) as response:
+                  work = json.load(response)
+              if str(work.get('doi', '')).lower().removeprefix('https://doi.org/') != paper['doi'].lower():
+                  raise ValueError('DOI 不匹配')
+              if not paper['abstract'] and work.get('abstract_inverted_index'):
+                  idx = work['abstract_inverted_index']
+                  words = sorted((position, word) for word, positions in idx.items() for position in positions)
+                  paper['abstract'] = ' '.join(word for _, word in words)
+                  abstract_source = 'OpenAlex'
+              locations = [work.get('best_oa_location') or {}] + (work.get('locations') or [])
+              for location in locations:
+                  candidate_url = location.get('pdf_url') or ''
+                  if location.get('is_oa') and candidate_url.startswith('https://'):
+                      pdf_url = candidate_url
+                      break
+              print('OpenAlex 补充：摘要来源 ' + abstract_source + ('，提供开放 PDF 链接' if pdf_url else '，无开放 PDF 链接'), flush=True)
+          except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError) as exc:
+              print('OpenAlex 补充未成功：' + type(exc).__name__ + '；保留 Crossref 结果。', flush=True)
           sender = os.environ.get('QQ_EMAIL', '').strip()
           password = os.environ.get('QQ_SMTP_AUTH_CODE', '').strip()
           if not sender or not password:
@@ -103,7 +126,8 @@ jobs:
           body = ('这是一封手动触发的真实论文测试邮件，不是每日定时推送。\n\n'
                   + '标题：' + paper['title'] + '\n期刊：' + paper['journal'] + '\n发表日期：' + paper['date']
                   + '\n原文：https://doi.org/' + paper['doi'] + '\n\n推荐依据（关键词规则，需人工核实）：' + '；'.join(reasons)
-                  + '\n\n原始摘要：' + (paper['abstract'][:4000] if paper['abstract'] else 'Crossref 未提供摘要。')
+                  + '\n\n开放 PDF（OpenAlex 提供，链接可用性和版本需核实）：' + (pdf_url or '未找到')
+                  + '\n\n原始摘要（来源：' + abstract_source + '）：' + (paper['abstract'][:4000] if paper['abstract'] else '暂无可用摘要。')
                   + '\n\nAI 解析：尚未接入；不代表已阅读全文。\n期刊覆盖：TGRS 和 J-STARS 本次未纳入，原因待排查。\n' + coverage
                   + '\n\n注意：此测试尚未保存推送历史，重复运行可能重复发送同一篇论文。')
           msg = EmailMessage()
